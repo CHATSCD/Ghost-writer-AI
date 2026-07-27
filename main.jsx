@@ -1,171 +1,91 @@
-import React, { useEffect, useMemo, useState, useCallback, useRef } from 'react';
-import { useEditor, EditorContent } from '@tiptap/react';
-import StarterKit from '@tiptap/starter-kit';
-import {
-  getBook, addChapter, updateChapter, deleteChapter
-} from '../lib/storage.js';
-import { exportBook } from '../lib/api.js';
-import AIPanel from './AIPanel.jsx';
+import React, { useEffect, useState } from 'react';
+import { listBooks, createBook, deleteBook } from '../lib/storage.js';
 
-const SAVE_DELAY = 800;
-
-export default function Editor({ bookId, onBack }) {
-  const [book, setBook] = useState(null);
+export default function Home({ onOpen }) {
+  const [books, setBooks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [activeId, setActiveId] = useState(null);
-  const [exporting, setExporting] = useState('');
-  const [saveState, setSaveState] = useState('saved'); // 'saved' | 'saving' | 'error'
-  const saveTimer = useRef(null);
+  const [title, setTitle] = useState('');
+  const [author, setAuthor] = useState('');
+  const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async () => {
+  const refresh = async () => {
     setLoading(true);
     setError('');
     try {
-      const b = await getBook(bookId);
-      setBook(b);
-      setActiveId(prev => prev && b.chapters.some(c => c.id === prev) ? prev : (b.chapters[0]?.id || null));
+      setBooks(await listBooks());
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [bookId]);
-
-  useEffect(() => { load(); }, [load]);
-
-  const activeChapter = useMemo(
-    () => book?.chapters.find(c => c.id === activeId) || null,
-    [book, activeId]
-  );
-
-  const editor = useEditor({
-    extensions: [StarterKit],
-    content: '',
-    onUpdate: ({ editor }) => {
-      if (!activeChapter) return;
-      const html = editor.getHTML();
-      setBook(prev => prev && {
-        ...prev,
-        chapters: prev.chapters.map(c => c.id === activeChapter.id ? { ...c, content: html } : c)
-      });
-      scheduleSave(activeChapter.id, { content: html });
-    }
-  });
-
-  // Load chapter content into the editor whenever the active chapter changes
-  useEffect(() => {
-    if (editor && activeChapter) {
-      editor.commands.setContent(activeChapter.content || '', false);
-    }
-  }, [activeId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const scheduleSave = (chapterId, patch) => {
-    setSaveState('saving');
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveTimer.current = setTimeout(async () => {
-      try {
-        await updateChapter(chapterId, patch);
-        setSaveState('saved');
-      } catch {
-        setSaveState('error');
-      }
-    }, SAVE_DELAY);
   };
 
-  const handleAddChapter = async () => {
-    const ch = await addChapter(book.id, `Chapter ${book.chapters.length + 1}`);
-    setBook(prev => ({ ...prev, chapters: [...prev.chapters, ch] }));
-    setActiveId(ch.id);
-  };
+  useEffect(() => { refresh(); }, []);
 
-  const handleDeleteChapter = async (id, e) => {
-    e.stopPropagation();
-    if (!confirm('Delete this chapter?')) return;
-    await deleteChapter(id);
-    setBook(prev => ({ ...prev, chapters: prev.chapters.filter(c => c.id !== id) }));
-    if (activeId === id) setActiveId(null);
-  };
-
-  const handleTitleChange = (value) => {
-    setBook(prev => ({
-      ...prev,
-      chapters: prev.chapters.map(c => c.id === activeChapter.id ? { ...c, title: value } : c)
-    }));
-    scheduleSave(activeChapter.id, { title: value });
-  };
-
-  const handleExport = async (format) => {
-    setExporting(format);
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    if (!title.trim()) return;
+    setCreating(true);
     try {
-      await exportBook(book, format);
+      const book = await createBook({ title: title.trim(), author: author.trim() });
+      onOpen(book.id);
+    } catch (err) {
+      setError(err.message);
+      setCreating(false);
+    }
+  };
+
+  const handleDelete = async (id, e) => {
+    e.stopPropagation();
+    if (!confirm('Delete this book? This cannot be undone.')) return;
+    try {
+      await deleteBook(id);
+      refresh();
     } catch (err) {
       alert(err.message);
-    } finally {
-      setExporting('');
     }
   };
 
-  if (loading) return <div className="manuscript-empty">Loading…</div>;
-  if (error) return <div className="manuscript-empty">{error}</div>;
-  if (!book) return <div className="manuscript-empty">Book not found.</div>;
-
-  const wordCount = (activeChapter?.content || '').replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean).length;
-
   return (
-    <div className="workshop">
-      <aside className="sidebar">
-        <button className="sidebar-back" onClick={onBack}>&larr; Library</button>
-        <h2 className="sidebar-title">{book.title}</h2>
-        <p className="sidebar-author">{book.author || 'Unknown author'}</p>
+    <div className="home">
+      <div className="home-brand">
+        <span className="mark" />
+        <h1>Bindery</h1>
+      </div>
+      <p className="tagline">write · assist · bind</p>
 
-        <ul className="chapter-list">
-          {book.chapters.map((ch, i) => (
-            <li
-              key={ch.id}
-              className={`chapter-item ${ch.id === activeId ? 'active' : ''}`}
-              onClick={() => setActiveId(ch.id)}
-            >
-              <span className="num">{String(i + 1).padStart(2, '0')}</span>
-              <span>{ch.title || 'Untitled'}</span>
-              <button className="chapter-item-del" onClick={(e) => handleDeleteChapter(ch.id, e)}>✕</button>
-            </li>
-          ))}
-        </ul>
-
-        <button className="add-chapter" onClick={handleAddChapter}>+ Add chapter</button>
-
-        <div className="export-row">
-          <button className="btn-export" onClick={() => handleExport('epub')} disabled={!!exporting}>
-            {exporting === 'epub' ? 'Building…' : 'EPUB'}
-          </button>
-          <button className="btn-export" onClick={() => handleExport('pdf')} disabled={!!exporting}>
-            {exporting === 'pdf' ? 'Building…' : 'PDF'}
-          </button>
+      <form className="new-book-card" onSubmit={handleCreate}>
+        <h2>Start a new book</h2>
+        <div className="field">
+          <label htmlFor="title">Title</label>
+          <input id="title" value={title} onChange={e => setTitle(e.target.value)} placeholder="The Long Way Home" autoFocus />
         </div>
-      </aside>
+        <div className="field">
+          <label htmlFor="author">Author</label>
+          <input id="author" value={author} onChange={e => setAuthor(e.target.value)} placeholder="Your name" />
+        </div>
+        <button className="btn btn-primary" type="submit" disabled={!title.trim() || creating}>
+          {creating ? 'Starting…' : 'Start writing'}
+        </button>
+      </form>
 
-      <div className="seam" />
+      {error && <p className="ai-error" style={{ marginBottom: '1.5rem' }}>{error}</p>}
 
-      {activeChapter ? (
-        <div className="manuscript">
-          <input
-            className="chapter-title-input"
-            value={activeChapter.title}
-            onChange={e => handleTitleChange(e.target.value)}
-          />
-          <div className="chapter-meta">
-            {wordCount} words · {saveState === 'saving' ? 'saving…' : saveState === 'error' ? 'save failed' : 'saved'}
+      <div className="library">
+        <h3>Your books</h3>
+        {loading && <p className="empty-note">Loading your shelf…</p>}
+        {!loading && books.length === 0 && <p className="empty-note">Nothing on the shelf yet.</p>}
+        {books.map(b => (
+          <div className="book-row" key={b.id} onClick={() => onOpen(b.id)}>
+            <div>
+              <div className="book-row-title">{b.title}</div>
+              <div className="book-row-meta">{b.chapterCount} chapter{b.chapterCount === 1 ? '' : 's'} · updated {new Date(b.updatedAt).toLocaleDateString()}</div>
+            </div>
+            <button className="book-row-delete" onClick={(e) => handleDelete(b.id, e)}>Delete</button>
           </div>
-          <EditorContent editor={editor} />
-        </div>
-      ) : (
-        <div className="manuscript">
-          <p className="manuscript-empty">Select a chapter, or add a new one to begin.</p>
-        </div>
-      )}
-
-      <AIPanel editor={editor} chapterTitle={book.title} />
+        ))}
+      </div>
     </div>
   );
 }

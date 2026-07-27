@@ -1,39 +1,38 @@
-import PDFDocument from 'pdfkit';
-import { htmlToText } from './html.js';
+import { buildEpub } from './_lib/buildEpub.js';
+import { buildPdf } from './_lib/buildPdf.js';
 
-export function buildPdf(book) {
-  return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 60, size: 'A4', bufferPages: true });
-    const chunks = [];
-    doc.on('data', c => chunks.push(c));
-    doc.on('end', () => resolve(Buffer.concat(chunks)));
-    doc.on('error', reject);
+export default async function handler(req, res) {
+  if (req.method !== 'POST') {
+    res.status(405).json({ error: 'Method not allowed' });
+    return;
+  }
 
-    const chapters = book.chapters?.length ? book.chapters : [{ title: 'Chapter 1', content: '' }];
+  const { book, format } = req.body || {};
 
-    // Title page
-    doc.font('Helvetica-Bold').fontSize(28).text(book.title || 'Untitled Book', { align: 'center' });
-    doc.moveDown(1);
-    doc.font('Helvetica-Oblique').fontSize(14).text(`by ${book.author || 'Unknown'}`, { align: 'center' });
-    doc.addPage();
+  if (!book || !book.title) {
+    res.status(400).json({ error: 'Missing book data' });
+    return;
+  }
 
-    // Table of contents
-    doc.font('Helvetica-Bold').fontSize(20).text('Table of Contents');
-    doc.moveDown();
-    chapters.forEach((ch, i) => {
-      doc.font('Helvetica').fontSize(12).text(`${i + 1}.  ${ch.title}`);
-    });
-    doc.addPage();
+  try {
+    if (format === 'epub') {
+      const buffer = await buildEpub(book);
+      res.setHeader('Content-Type', 'application/epub+zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName(book.title)}.epub"`);
+      res.status(200).send(buffer);
+    } else if (format === 'pdf') {
+      const buffer = await buildPdf(book);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${safeName(book.title)}.pdf"`);
+      res.status(200).send(buffer);
+    } else {
+      res.status(400).json({ error: 'format must be "epub" or "pdf"' });
+    }
+  } catch (err) {
+    res.status(500).json({ error: err.message || 'Export failed' });
+  }
+}
 
-    // Chapters
-    chapters.forEach((ch, i) => {
-      if (i > 0) doc.addPage();
-      doc.font('Helvetica-Bold').fontSize(20).text(ch.title);
-      doc.moveDown(0.5);
-      const text = htmlToText(ch.content) || '(empty chapter)';
-      doc.font('Helvetica').fontSize(11).text(text, { align: 'justify', lineGap: 4, paragraphGap: 8 });
-    });
-
-    doc.end();
-  });
+function safeName(title) {
+  return title.replace(/[^a-z0-9]+/gi, '_').slice(0, 60) || 'book';
 }

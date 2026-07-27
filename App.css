@@ -1,19 +1,29 @@
-import React, { useEffect, useState } from 'react';
-import { listBooks, createBook, deleteBook } from '../lib/storage.js';
+import React, { useState } from 'react';
+import { aiAssist } from '../lib/api.js';
 
-export default function Home({ onOpen }) {
-  const [books, setBooks] = useState([]);
-  const [loading, setLoading] = useState(true);
+const MODES = [
+  { id: 'expand', label: 'Expand' },
+  { id: 'improve', label: 'Improve' },
+  { id: 'summarize', label: 'Summarize' },
+  { id: 'outline', label: 'Outline' }
+];
+
+export default function AIPanel({ editor, chapterTitle }) {
+  const [mode, setMode] = useState('expand');
+  const [prompt, setPrompt] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [title, setTitle] = useState('');
-  const [author, setAuthor] = useState('');
-  const [creating, setCreating] = useState(false);
+  const [result, setResult] = useState('');
 
-  const refresh = async () => {
+  const run = async () => {
     setLoading(true);
     setError('');
+    setResult('');
     try {
-      setBooks(await listBooks());
+      const context = mode === 'outline' ? '' : (editor?.getHTML() || '');
+      const effectivePrompt = mode === 'outline' ? (prompt || chapterTitle) : prompt;
+      const { result } = await aiAssist({ mode, prompt: effectivePrompt, context });
+      setResult(result);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -21,71 +31,56 @@ export default function Home({ onOpen }) {
     }
   };
 
-  useEffect(() => { refresh(); }, []);
-
-  const handleCreate = async (e) => {
-    e.preventDefault();
-    if (!title.trim()) return;
-    setCreating(true);
-    try {
-      const book = await createBook({ title: title.trim(), author: author.trim() });
-      onOpen(book.id);
-    } catch (err) {
-      setError(err.message);
-      setCreating(false);
-    }
+  const insert = () => {
+    if (!editor || !result) return;
+    editor.chain().focus().insertContent(`<p>${result.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`).run();
+    setResult('');
   };
 
-  const handleDelete = async (id, e) => {
-    e.stopPropagation();
-    if (!confirm('Delete this book? This cannot be undone.')) return;
-    try {
-      await deleteBook(id);
-      refresh();
-    } catch (err) {
-      alert(err.message);
-    }
+  const replace = () => {
+    if (!editor || !result) return;
+    editor.chain().focus().selectAll().deleteSelection()
+      .insertContent(`<p>${result.replace(/\n\n+/g, '</p><p>').replace(/\n/g, '<br/>')}</p>`).run();
+    setResult('');
   };
 
   return (
-    <div className="home">
-      <div className="home-brand">
-        <span className="mark" />
-        <h1>Bindery</h1>
-      </div>
-      <p className="tagline">write · assist · bind</p>
-
-      <form className="new-book-card" onSubmit={handleCreate}>
-        <h2>Start a new book</h2>
-        <div className="field">
-          <label htmlFor="title">Title</label>
-          <input id="title" value={title} onChange={e => setTitle(e.target.value)} placeholder="The Long Way Home" autoFocus />
-        </div>
-        <div className="field">
-          <label htmlFor="author">Author</label>
-          <input id="author" value={author} onChange={e => setAuthor(e.target.value)} placeholder="Your name" />
-        </div>
-        <button className="btn btn-primary" type="submit" disabled={!title.trim() || creating}>
-          {creating ? 'Starting…' : 'Start writing'}
-        </button>
-      </form>
-
-      {error && <p className="ai-error" style={{ marginBottom: '1.5rem' }}>{error}</p>}
-
-      <div className="library">
-        <h3>Your books</h3>
-        {loading && <p className="empty-note">Loading your shelf…</p>}
-        {!loading && books.length === 0 && <p className="empty-note">Nothing on the shelf yet.</p>}
-        {books.map(b => (
-          <div className="book-row" key={b.id} onClick={() => onOpen(b.id)}>
-            <div>
-              <div className="book-row-title">{b.title}</div>
-              <div className="book-row-meta">{b.chapterCount} chapter{b.chapterCount === 1 ? '' : 's'} · updated {new Date(b.updatedAt).toLocaleDateString()}</div>
-            </div>
-            <button className="book-row-delete" onClick={(e) => handleDelete(b.id, e)}>Delete</button>
-          </div>
+    <div className="ai-panel">
+      <h3>Writing assistant</h3>
+      <div className="ai-modes">
+        {MODES.map(m => (
+          <button
+            key={m.id}
+            className={`ai-mode-btn ${mode === m.id ? 'active' : ''}`}
+            onClick={() => setMode(m.id)}
+          >
+            {m.label}
+          </button>
         ))}
       </div>
+
+      <textarea
+        className="ai-prompt"
+        placeholder={mode === 'outline' ? 'What is the book about?' : 'Optional instructions (tone, focus, length...)'}
+        value={prompt}
+        onChange={e => setPrompt(e.target.value)}
+      />
+
+      <button className="btn btn-primary" onClick={run} disabled={loading}>
+        {loading ? 'Thinking…' : 'Ask'}
+      </button>
+
+      {error && <div className="ai-error">{error}</div>}
+
+      {result && (
+        <>
+          <div className="ai-result">{result}</div>
+          <div className="ai-result-actions">
+            <button className="btn-secondary" onClick={insert}>Insert</button>
+            {mode !== 'outline' && <button className="btn-secondary" onClick={replace}>Replace all</button>}
+          </div>
+        </>
+      )}
     </div>
   );
 }
